@@ -99,10 +99,10 @@ impl Channel {
         self.pitch_bend = 8192;
         self.gen_offsets = [0.0; GENERATOR_COUNT];
         if reset_all_controllers {
-            for i in 0..120 {
+            for (i, value) in self.cc.iter_mut().enumerate().take(120) {
                 let keep = matches!(i, 0 | 32 | 7 | 39 | 10 | 42 | 8 | 40 | 70..=79 | 91..=95);
                 if !keep {
-                    self.cc[i] = 0;
+                    *value = 0;
                 }
             }
         } else {
@@ -118,9 +118,7 @@ impl Channel {
         if !reset_all_controllers {
             self.bend_range = 2.0;
             self.mod_depth_range = 50.0;
-            for i in 70..=79 {
-                self.cc[i] = 64;
-            }
+            self.cc[70..=79].fill(64);
             self.cc[7] = 100;
             self.cc[39] = 0;
             self.cc[10] = 64;
