@@ -512,7 +512,7 @@ fn split_terminal<T>(mut records: Vec<T>, id: &str) -> Result<(Vec<T>, T), Error
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Level {
+pub(super) enum Level {
     Preset,
     Instrument,
 }
@@ -526,7 +526,7 @@ impl Level {
         }
     }
 
-    fn name(self) -> &'static str {
+    pub(super) fn name(self) -> &'static str {
         match self {
             Level::Preset => "preset",
             Level::Instrument => "instrument",
@@ -537,7 +537,7 @@ impl Level {
     /// reserved generators are ignored everywhere (§8.1.3); at the preset
     /// level so are the sample offsets and the substitution and sample
     /// generators (§8.5, §9.4).
-    fn allows(self, generator: u16) -> bool {
+    pub(super) fn allows(self, generator: u16) -> bool {
         if generator as usize >= GENERATOR_COUNT {
             return false;
         }

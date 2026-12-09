@@ -11,6 +11,8 @@ safe. No dependencies beyond the standard library.
 - **SoundFont 2.04**: every generator with its range, modulators (default
   ones included, merged across zones as the specification says), sample
   modes, exclusive classes, key and velocity overrides, 24-bit samples.
+- **SoundFonts from PCM**: a builder makes a SoundFont in memory from your
+  own audio (samples, loops, zones, presets), and writes it as an .sf2 file.
 - **MIDI**: every channel message, polyphonic and channel pressure, RPNs
   0, 1, 2 and 5, GM, GM2 and GS resets, GS drum parts and common NRPNs.
   A Standard MIDI File player with loops (whole file, or CC111 and other
@@ -74,8 +76,36 @@ while !sequencer.finished() || !synth.is_silent() {
 }
 ```
 
-Loading files and making synthesizers and sequencers allocate: do it off the
-audio thread, then move them to it. A `SoundFont` is immutable and can be
+Making an instrument from your own recordings, without a file:
+
+```rust,no_run
+use std::sync::Arc;
+use nerdsynth::soundfont::{GeneratorType as G, InstrumentSpec, LoopMode, PresetSpec, SampleSpec, ZoneSpec};
+use nerdsynth::{Config, Event, SoundFontBuilder, Synth};
+
+// `c4`: 16-bit mono PCM of a C4 at 48 kHz; `g4`: a G4 as floats.
+let mut builder = SoundFontBuilder::new();
+let low = builder.add_sample(SampleSpec::new("C4", c4, 48000).original_pitch(60).loop_points(12000, 40000));
+let high = builder.add_sample(SampleSpec::from_f32("G4", &g4, 48000).original_pitch(67).loop_points(9000, 41000));
+let voice = builder.add_instrument(
+    InstrumentSpec::new("voice")
+        // For every zone: held notes go round the loop, and fade out in a quarter of a second.
+        .global(ZoneSpec::new().loop_mode(LoopMode::Continuous).seconds(G::ReleaseVolEnv, 0.25))
+        // Each key plays the nearer recording, repitched.
+        .zone(low, ZoneSpec::new().key_range(0, 63))
+        .zone(high, ZoneSpec::new().key_range(64, 127)),
+);
+builder.add_preset(PresetSpec::new("Voice", 0, 5).zone(voice, ZoneSpec::new()));
+let sound_font = Arc::new(builder.build()?);
+// Or keep it as a file: builder.write(std::io::BufWriter::new(std::fs::File::create("voice.sf2")?))?;
+
+let mut synth = Synth::new(sound_font, Config::new(48000))?;
+synth.send(Event::ProgramChange { channel: 0, program: 5 });
+synth.send(Event::NoteOn { channel: 0, key: 62, velocity: 100 });
+```
+
+Loading and building SoundFonts, loading MIDI files and making synthesizers
+and sequencers allocate: do it off the audio thread, then move them to it. A `SoundFont` is immutable and can be
 shared by any number of synthesizers.
 
 NerdSynth renders audio; it does not talk to audio or MIDI devices. Pair it
@@ -93,7 +123,8 @@ with a crate such as `cpal` for output and `midir` for input.
 
 Files are untrusted input: malformed SoundFonts and MIDI files are rejected
 with an error or played as far as they make sense, never with a panic, and
-every parser is fuzzed. The work budget is best effort: a pathological file
+every parser is fuzzed. The builder checks what it is given the same way:
+a mistake is an error, never a panic. The work budget is best effort: a pathological file
 or event stream is delayed rather than allowed to stall the audio, but no
 strict bound is promised for the time of any single operation.
 

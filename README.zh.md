@@ -8,6 +8,7 @@
 NerdSynth 是一个用 Rust 写的 SoundFont 2 合成器：规范完整、按采样精确、实时安全。除标准库外没有依赖。
 
 - **SoundFont 2.04**：全部生成器（含取值范围）、调制器（含默认调制器，按规范在各层区域间合并）、采样模式、exclusive class、keynum 和 velocity 覆盖、24 位采样。
+- **用 PCM 构造 SoundFont**：构造器用你自己的音频（采样、循环点、区、preset）在内存里做出 SoundFont，也能写成 .sf2 文件。
 - **MIDI**：全部通道消息，含复音触后和通道触后；RPN 0、1、2、5；GM、GM2、GS 复位；GS 鼓通道和常用 NRPN。还有一个标准 MIDI 文件播放器：支持循环（整首循环，或 CC111 等循环标记）、定位，也可以按帧把事件交给任意宿主。
 - **按采样精确**：事件带帧时间，在那一帧生效，而不是等到下一个块。
 - **实时安全**：渲染从不分配内存、加锁或 panic，任何输入都不会让它输出 NaN 或无穷大。工作预算防止大量涌入的事件拖慢渲染：事件会顺延，而不是卡住音频。
@@ -60,7 +61,35 @@ while !sequencer.finished() || !synth.is_silent() {
 }
 ```
 
-加载文件、创建合成器和播放器都会分配内存：请在音频线程之外完成，再移交给音频线程。`SoundFont` 加载后不可变，可以由任意多个合成器共享。
+不经过文件，用自己的录音做一件乐器：
+
+```rust,no_run
+use std::sync::Arc;
+use nerdsynth::soundfont::{GeneratorType as G, InstrumentSpec, LoopMode, PresetSpec, SampleSpec, ZoneSpec};
+use nerdsynth::{Config, Event, SoundFontBuilder, Synth};
+
+// `c4`：48 kHz、16 位单声道的 C4 录音；`g4`：浮点格式的 G4 录音。
+let mut builder = SoundFontBuilder::new();
+let low = builder.add_sample(SampleSpec::new("C4", c4, 48000).original_pitch(60).loop_points(12000, 40000));
+let high = builder.add_sample(SampleSpec::from_f32("G4", &g4, 48000).original_pitch(67).loop_points(9000, 41000));
+let voice = builder.add_instrument(
+    InstrumentSpec::new("voice")
+        // 对每个区都生效：按住的音在循环段里一直响，松开后四分之一秒淡出。
+        .global(ZoneSpec::new().loop_mode(LoopMode::Continuous).seconds(G::ReleaseVolEnv, 0.25))
+        // 每个键用离它近的那段录音，变调播放。
+        .zone(low, ZoneSpec::new().key_range(0, 63))
+        .zone(high, ZoneSpec::new().key_range(64, 127)),
+);
+builder.add_preset(PresetSpec::new("Voice", 0, 5).zone(voice, ZoneSpec::new()));
+let sound_font = Arc::new(builder.build()?);
+// 也可以存成文件：builder.write(std::io::BufWriter::new(std::fs::File::create("voice.sf2")?))?;
+
+let mut synth = Synth::new(sound_font, Config::new(48000))?;
+synth.send(Event::ProgramChange { channel: 0, program: 5 });
+synth.send(Event::NoteOn { channel: 0, key: 62, velocity: 100 });
+```
+
+加载和构造 SoundFont、加载 MIDI 文件、创建合成器和播放器都会分配内存：请在音频线程之外完成，再移交给音频线程。`SoundFont` 加载后不可变，可以由任意多个合成器共享。
 
 NerdSynth 只负责渲染音频，不直接对接音频或 MIDI 设备。输出可以搭配 `cpal` 之类的 crate，输入可以搭配 `midir`。
 
@@ -72,7 +101,7 @@ NerdSynth 只负责渲染音频，不直接对接音频或 MIDI 设备。输出�
 
 ## 健壮性
 
-文件被当作不可信的输入：格式有误的 SoundFont 和 MIDI 文件要么报错，要么在说得通的范围内播放，绝不会 panic，所有解析器都经过 fuzz。工作预算是尽力而为的保护：病态的文件或事件流会被顺延，而不会卡住音频，但不承诺单次操作耗时的严格上界。
+文件被当作不可信的输入：格式有误的 SoundFont 和 MIDI 文件要么报错，要么在说得通的范围内播放，绝不会 panic，所有解析器都经过 fuzz。构造器对输入也一样：出错返回错误，不会 panic。工作预算是尽力而为的保护：病态的文件或事件流会被顺延，而不会卡住音频，但不承诺单次操作耗时的严格上界。
 
 ## 文档
 

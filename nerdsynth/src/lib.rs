@@ -2,6 +2,7 @@
 //!
 //! - [`SoundFont`] loads a SoundFont 2 file. It is immutable once loaded and
 //!   meant to be shared between synthesizers in an [`Arc`](std::sync::Arc).
+//!   [`SoundFontBuilder`] makes one in memory from PCM audio instead.
 //! - [`Synth`] plays it: send it [`Event`]s, now or at an exact frame, and
 //!   call [`Synth::render`] for the sound. Rendering never allocates, locks
 //!   or panics, so it can run on an audio thread.
@@ -55,9 +56,10 @@
 //! # }
 //! ```
 //!
-//! `SoundFont::read`, `Smf::read`, `Synth::new` and `Sequencer::new`
-//! allocate and take time in proportion to the file: call them off the
-//! audio thread, and move the synthesizer and the sequencer to it.
+//! `SoundFont::read`, `SoundFontBuilder::build`, `Smf::read`, `Synth::new`
+//! and `Sequencer::new` allocate and take time in proportion to the file:
+//! call them off the audio thread, and move the synthesizer and the
+//! sequencer to it.
 
 #![warn(missing_docs)]
 
@@ -74,7 +76,7 @@ pub mod testkit;
 pub use error::Error;
 pub use event::Event;
 pub use midi::{Sequencer, Smf};
-pub use soundfont::SoundFont;
+pub use soundfont::{SoundFont, SoundFontBuilder};
 pub use synth::{Config, QueueFull, Synth};
 
 // Made on one thread and handed to the audio thread; shared read-only.
@@ -83,6 +85,7 @@ const _: () = {
     send_sync::<Synth>();
     send_sync::<Sequencer>();
     send_sync::<SoundFont>();
+    send_sync::<SoundFontBuilder>();
     send_sync::<Smf>();
     send_sync::<Config>();
     send_sync::<Event>();

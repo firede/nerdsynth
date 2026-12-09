@@ -1,9 +1,11 @@
 //! SoundFont 2 files: loading, the data model, and resolving which regions
-//! a note plays with which generators and modulators.
+//! a note plays with which generators and modulators; and building a
+//! SoundFont from PCM audio in memory ([`SoundFontBuilder`]).
 //!
 //! The data model is read through methods; its fields are private, so that
 //! later versions can keep more of the file without breaking anyone.
 
+mod builder;
 mod generator;
 mod modulator;
 mod parse;
@@ -14,6 +16,9 @@ use std::io::Read;
 
 use crate::Error;
 
+pub use builder::{
+    InstrumentId, InstrumentSpec, LoopMode, PresetSpec, SampleId, SampleSpec, SoundFontBuilder, ZoneSpec,
+};
 pub use generator::GeneratorType;
 pub(crate) use generator::{GENERATOR_COUNT, generator_range};
 #[cfg(any(test, feature = "testkit"))]
@@ -21,8 +26,8 @@ pub(crate) use modulator::DEFAULT_MODULATORS;
 pub use modulator::{ModList, Modulator, Source};
 pub use resolve::Region;
 
-/// A loaded SoundFont 2 file. Immutable; share it in an
-/// [`Arc`](std::sync::Arc).
+/// A loaded SoundFont 2 file, or one built by a [`SoundFontBuilder`].
+/// Immutable; share it in an [`Arc`](std::sync::Arc).
 ///
 /// Its [`Debug`](fmt::Debug) output is a summary (the name, and how many
 /// presets, instruments, samples and sample points there are), not the

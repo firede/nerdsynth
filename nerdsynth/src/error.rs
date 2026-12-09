@@ -1,8 +1,10 @@
-//! Errors loading SoundFonts and MIDI files and making synthesizers.
+//! Errors loading and building SoundFonts, loading MIDI files and making
+//! synthesizers.
 
 use std::fmt;
 
-/// An error loading a SoundFont or a MIDI file, or making a synthesizer.
+/// An error loading or building a SoundFont, loading a MIDI file, or making
+/// a synthesizer.
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum Error {
@@ -14,6 +16,9 @@ pub enum Error {
     Unsupported(Unsupported),
     /// A setting is out of its range.
     Config(Setting),
+    /// What a [`SoundFontBuilder`](crate::SoundFontBuilder) was given makes
+    /// no valid SoundFont.
+    Build(BuildError),
 }
 
 /// A kind of file this library reads.
@@ -105,6 +110,71 @@ impl fmt::Display for Setting {
     }
 }
 
+/// Why a [`SoundFontBuilder`](crate::SoundFontBuilder) cannot build: the
+/// [kind](Self::kind) of mistake, and a description of what is wrong and
+/// where, for people (its wording is no part of the interface).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BuildError {
+    kind: BuildErrorKind,
+    message: String,
+}
+
+impl BuildError {
+    pub(crate) fn new(kind: BuildErrorKind, message: impl Into<String>) -> BuildError {
+        BuildError { kind, message: message.into() }
+    }
+
+    /// What kind of mistake it is.
+    pub fn kind(&self) -> BuildErrorKind {
+        self.kind
+    }
+}
+
+impl fmt::Display for BuildError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "cannot build the SoundFont: {}", self.message)
+    }
+}
+
+/// The kinds of mistakes a [`SoundFontBuilder`](crate::SoundFontBuilder)
+/// finds in what it was given.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum BuildErrorKind {
+    /// A sample has fewer than two points: nothing to play.
+    SampleTooShort,
+    /// A sample's sample rate is 0.
+    SampleRate,
+    /// A sample's original pitch is above 127.
+    OriginalPitch,
+    /// A sample's loop is not within the sample, or has fewer than two
+    /// points.
+    LoopPoints,
+    /// A key range is the wrong way round or goes above 127.
+    KeyRange,
+    /// A velocity range is the wrong way round or goes above 127.
+    VelocityRange,
+    /// A zone sets a generator that a zone of its level cannot set: an
+    /// unused or reserved one, one that only instrument zones have in a
+    /// preset zone, or one that has a method of its own (the ranges, and
+    /// what the zone plays).
+    Generator,
+    /// A zone plays a sample the builder does not have.
+    UnknownSample,
+    /// A zone plays an instrument the builder does not have.
+    UnknownInstrument,
+    /// An instrument or a preset has no zones.
+    NoZones,
+    /// A preset's program is above 127.
+    Program,
+    /// Two presets have the same bank and program.
+    DuplicatePreset,
+    /// More than a SoundFont 2 file can hold: over 65535 samples,
+    /// instruments, zones or generators of a level, over 4 GiB, or more
+    /// regions than this library loads.
+    TooLarge,
+}
+
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -112,6 +182,7 @@ impl fmt::Display for Error {
             Error::Invalid(e) => e.fmt(f),
             Error::Unsupported(u) => write!(f, "unsupported: {u}"),
             Error::Config(s) => write!(f, "invalid setting: {s}"),
+            Error::Build(e) => e.fmt(f),
         }
     }
 }
@@ -122,6 +193,12 @@ impl std::error::Error for Error {
             Error::Io(e) => Some(e),
             _ => None,
         }
+    }
+}
+
+impl From<BuildError> for Error {
+    fn from(e: BuildError) -> Self {
+        Error::Build(e)
     }
 }
 
