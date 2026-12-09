@@ -38,7 +38,7 @@ in [`spec/decisions.md`](spec/decisions.md) (in Chinese).
 
 ```toml
 [dependencies]
-nerdsynth = "0.1"
+nerdsynth = "0.2"
 ```
 
 Playing a note:

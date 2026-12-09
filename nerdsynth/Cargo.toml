@@ -1,6 +1,6 @@
 [package]
 name = "nerdsynth"
-version = "0.1.0"
+version = "0.2.0"
 description = "A SoundFont 2 synthesizer: complete, sample-accurate and real-time safe"
 keywords = ["soundfont", "sf2", "midi", "synthesizer", "audio"]
 categories = ["multimedia::audio"]

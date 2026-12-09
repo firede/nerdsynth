@@ -23,7 +23,7 @@ NerdSynth 是一个用 Rust 写的 SoundFont 2 合成器：规范完整、按采
 
 ```toml
 [dependencies]
-nerdsynth = "0.1"
+nerdsynth = "0.2"
 ```
 
 弹一个音：
