@@ -23,6 +23,16 @@
 | P-SF-14 | originalPitch 为 255 时当作 60 | SF §7.10 | `soundfont::tests::unpitched_samples_play_at_60` |
 | P-SF-15 | ROM 采样（sampleType 的 0x8000 位）忽略 | SF §7.10 | `soundfont::tests::rom_samples_are_left_out` |
 
+## 构造：SoundFontBuilder（`soundfont`）
+
+| 编号 | 行为 | 出处 | 测试 |
+| --- | --- | --- | --- |
+| B-SF-01 | 不合法的输入报 `Error::Build`，带类别；任何输入都不 panic；超出 16 位下标、32 位大小、区域总数上界的报 `TooLarge` | 设计 | `soundfont::builder::tests`（每个类别一个）；`tests/builder.rs::random_input_never_panics` |
+| B-SF-02 | `build()` 得到的与 `to_bytes()` 再 `SoundFont::from_bytes` 得到的相同；写出的字节是合法的 SF2：每个采样后有 46 个零点，名字和文本在字符边界截断 | SF §5–§7 | `tests/builder.rs::bytes_load_into_the_same_soundfont`；`soundfont::builder::tests::names_and_texts_are_cut_at_character_boundaries`、`the_bytes_are_laid_out_as_the_specification_says` |
+| B-SF-03 | 采样按 original pitch、pitch correction 和采样率发声：音高准确；f32 输入钳到 ±1 | SF §7.10 | `tests/builder.rs::keys_play_at_their_pitch`；`soundfont::builder::tests::f32_points_are_clamped` |
+| B-SF-04 | 有循环点、sampleModes 为 1 的区能一直延音；没有循环点的采样只播一遍，不论 sampleModes | SF §8.1.3 | `tests/builder.rs::a_looped_sample_sustains_and_an_unlooped_one_ends` |
+| B-SF-05 | 每个 preset 按 (bank, program) 选到，各发各的声；区按 key / velocity 范围选采样；全局区的生成器对各区生效，区自己的优先 | SF §7.2, §7.3 | `tests/builder.rs::presets_are_selected_by_program`、`zones_split_the_keyboard`、`global_zones_and_envelopes_apply` |
+
 ## 解析：SMF（`midi`）
 
 | 编号 | 行为 | 出处 | 测试 |

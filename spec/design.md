@@ -20,7 +20,7 @@
 
 | 模块 | 内容 | 依赖 |
 | --- | --- | --- |
-| `soundfont` | SF2 解析、数据模型、校验；`resolve`：按 preset、key、velocity 解析出要发的声部（生成器叠加、调制器合并） | 无 |
+| `soundfont` | SF2 解析、数据模型、校验；`resolve`：按 preset、key、velocity 解析出要发的声部（生成器叠加、调制器合并）；`builder`：用 PCM 在内存里构造 `SoundFont`，或写出 SF2 字节 | 无 |
 | `event` | `Event`（通道消息、sysex）、从原始 MIDI 字节解析 | 无 |
 | `synth` | `Synth`：通道状态、事件队列、声部池、DSP（振荡器、包络、LFO、滤波）、效果（混响、合唱） | `soundfont`、`event` |
 | `midi` | SMF 解析、`Sequencer`（循环标记、定位、按帧取事件） | `event` |
@@ -36,6 +36,16 @@
   - 数据模型字段私有，用访问方法读：`info()`、`presets()`、`instruments()`、`samples()`、`sample_data()`、`sample_data24()`；`Info`、`Preset`、`Instrument`、`Sample`、`Modulator`、`Source` 都只有访问方法。
   - `find_preset(bank, program)`，`regions(preset, key, velocity)` 给出 `Region`：`sample()`、`generator(GeneratorType) -> i32`（叠加并钳制后的值）、`modulators(&mut ModList)`（合并后的调制器，不分配）。`ModList` 是不透明的定长表，只公开 `new()`、`as_slice()`、`dropped()`。
   - 不公开：默认调制器表、生成器的个数、范围表和整组生成器的数组、`ModList` 的容量和写入方法。测试和 fuzz 要的构造方法放在 `testkit`（`#[doc(hidden)]`，不属于公开契约）。
+- `SoundFontBuilder`（`soundfont` 模块，根上也导出）：不经过 .sf2 文件，用宿主自己的 PCM 构造 `SoundFont`。理由和取舍见 decisions.md「SoundFontBuilder」。
+  - 采样：`SampleSpec::new(name, pcm: impl Into<Vec<i16>>, sample_rate)`、`SampleSpec::from_f32(name, &[f32], sample_rate)`（钳到 ±1 再换算成 16 位，NaN 当 0）；`original_pitch(key)`（默认 60）、`pitch_correction(cents: i8)`、`loop_points(start, end)`（相对采样的第一个点，半开区间；不设就没有循环，区的 sampleModes 是什么都只播一遍）。只做单声道 16 位。`builder.add_sample(spec) -> SampleId`。
+  - 区：`ZoneSpec::new()`，`key_range(low, high)`、`velocity_range(low, high)`、`generator(GeneratorType, i16)`（任意生成器，同一个区里重复设置时后一个有效）。三个小的便捷方法：`loop_mode(LoopMode)`（sampleModes；`LoopMode` 是 `Off`、`Continuous`、`UntilRelease`）、`root_key(key)`（overridingRootKey）、`seconds(GeneratorType, f32)`（把秒换成 timecents，给包络和 LFO 的时间类生成器用）。
+  - 乐器：`InstrumentSpec::new(name)`，`global(ZoneSpec)`、`zone(SampleId, ZoneSpec)`；`builder.add_instrument(spec) -> InstrumentId`。
+  - preset：`PresetSpec::new(name, bank: u16, program: u8)`，`global(ZoneSpec)`、`zone(InstrumentId, ZoneSpec)`；`builder.add_preset(spec)`。preset 区的生成器照规范是加在乐器区之上的偏移。
+  - INFO：`name`（默认 "Untitled"）、`author`、`copyright`、`comment`、`product`、`creation_date`、`software`（默认 "NerdSynth"）；版本写 2.01，isng 写 EMU8000。名字超过 20 字节、文本超过块的上限时在字符边界截断。
+  - `build(&self) -> Result<SoundFont, Error>`、`to_bytes(&self) -> Result<Vec<u8>, Error>`、`write(&self, impl Write) -> Result<(), Error>`（写出的就是合法的 .sf2）。`build` 就是 `to_bytes` 再交给 `SoundFont::from_bytes`，所以构造出来的和存盘再读回来的是同一个东西。都不改 builder，可以接着加东西再 build。
+  - 校验在 `build` / `to_bytes` / `write` 里做，任何输入都不 panic，出错返回 `Error::Build(BuildError)`：`BuildError::kind() -> BuildErrorKind`（`#[non_exhaustive]`），说明文字给人看。检查的有：采样少于 2 个点、采样率为 0、original pitch 大于 127、循环不在采样内或少于 2 个点、key / velocity 范围颠倒或大于 127、这一级不能设的生成器（未用和保留的；preset 级的采样偏移、sampleModes、exclusiveClass、overridingRootKey、keynum、velocity；keyRange、velRange、instrument、sampleID 要用专门的方法）、`SampleId` / `InstrumentId` 不是这个 builder 给的、乐器或 preset 没有区、program 大于 127、(bank, program) 重复、超出 SF2 的 16 位下标（采样、乐器、每一级的区和生成器各不超过 65535）或 32 位大小或区域总数上界（2^20）。生成器的值不检查：照规范，越界的值在发声时钳制。
+  - 会分配内存，耗时与采样数据的大小成正比（峰值约为采样数据的三倍：builder 里一份、字节一份、`SoundFont` 里一份），不要在音频线程上调用。
+  - 不做（以后再议）：立体声对、24 位、调制器（`Modulator` 没有公开的构造方法）、ROM 采样。
 - `Synth::new(Arc<SoundFont>, Config) -> Result<Synth, Error>`。`Config` 有 `sample_rate`、`max_voices`、`event_capacity`、`effects`、`interpolation`、`velocity_to_filter`、`cc74_to_filter`、`min_note_length`（默认 10 ms）、`gain`（默认 1），`Config::new(sample_rate)` 给默认值。
 - 事件：
   - `synth.send(Event)` 立刻生效，也就是在当前帧。
@@ -60,9 +70,9 @@
   - 目标那个 tick 上有 GM/GM2/GS 复位消息时，从其中最后一条之后接着播：它由第 2 步的内部复位代替（方式取它的），同 tick 上它之前的事件被它撤销，不再交出；它之后的照常。所以循环起点（常见的是 tick 0）的复位不会每圈都停掉所有声部、清空效果的延迟线。从头播时这条消息照常执行，作用于所有通道。
   - `finished()`：所有事件都已交出，播到了曲末，并且不循环。
   - 事件时间用精确的整数单位保存（1/d 秒），换算到帧时四舍五入；每圈循环加上精确的长度，所以多少圈都不累积误差。
-- `Error` 是 `#[non_exhaustive]` 枚举，实现 `std::error::Error`，在公开模块 `error` 里（根上也导出）：`Io(io::Error)`；`Invalid(InvalidFile)`，`InvalidFile::format()` 说是 SoundFont 还是 MIDI 文件，说明文字给人看、不是接口；`Unsupported(Unsupported)`，`CompressedSamples`（SF3）、`MidiFormat2`；`Config(Setting)`，指出哪个设置越界（`SampleRate`、`MaxVoices`、`EventCapacity`、`MinNoteLength`、`Gain`）。`Format`、`Unsupported`、`Setting` 都是 `#[non_exhaustive]`。
+- `Error` 是 `#[non_exhaustive]` 枚举，实现 `std::error::Error`，在公开模块 `error` 里（根上也导出）：`Io(io::Error)`；`Invalid(InvalidFile)`，`InvalidFile::format()` 说是 SoundFont 还是 MIDI 文件，说明文字给人看、不是接口；`Unsupported(Unsupported)`，`CompressedSamples`（SF3）、`MidiFormat2`；`Config(Setting)`，指出哪个设置越界（`SampleRate`、`MaxVoices`、`EventCapacity`、`MinNoteLength`、`Gain`）；`Build(BuildError)`，`SoundFontBuilder` 的输入不合法，`BuildError::kind()` 说是哪一类。`Format`、`Unsupported`、`Setting`、`BuildErrorKind` 都是 `#[non_exhaustive]`。
 - 兼容性：
-  - 以后可能加变体的公开枚举都是 `#[non_exhaustive]`：`Event`、`Error`、`error::Format`、`error::Unsupported`、`error::Setting`、`Interpolation`、`VelocityToFilter`、`LoopMarkers`、`SampleKind`。`GeneratorType` 不是：它就是规范的 0–60 号。
+  - 以后可能加变体的公开枚举都是 `#[non_exhaustive]`：`Event`、`Error`、`error::Format`、`error::Unsupported`、`error::Setting`、`error::BuildErrorKind`、`Interpolation`、`VelocityToFilter`、`LoopMarkers`、`SampleKind`。`GeneratorType` 不是：它就是规范的 0–60 号。`LoopMode` 也不是：sampleModes 只有这三种。
   - `Config` 是 `#[non_exhaustive]` 结构体，用 `Config::new` 再改字段；其他公开结构体的字段都私有。
   - `SysEx::CAPACITY`（32）公开，以后只升不降。
 - 公开类型都实现 `Debug`。`SoundFont`、`Smf`、`Sequencer`、`Synth` 的是手写的摘要（数量、时长、设置、时钟），不打出采样和事件。
@@ -95,5 +105,5 @@
   - 起音时间差
   
   阈值先用 FluidSynth 与 SpessaSynth 之间的差异校准。
-- **Fuzz**：SF2、SMF 的解析，以及"解析加上发几个音再渲染"，都不得 panic，不得出现非有限值，单次操作的耗时和分配有上界。
+- **Fuzz**：SF2、SMF 的解析，以及"解析加上发几个音再渲染"，都不得 panic，不得出现非有限值，单次操作的耗时和分配有上界。`SoundFontBuilder` 没有单独的 fuzz 目标：`tests/builder.rs` 用随机的（多半不合法的）输入构造，要么报错，要么得到的 `SoundFont` 能读回、能发声。
 - **基准**：`render` 的吞吐量（声部 × 实时倍数），以及加载时间和峰值内存。
